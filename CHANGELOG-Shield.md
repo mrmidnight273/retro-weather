@@ -11,6 +11,7 @@ without Android Studio.
 
 | Version | Date | Status on Shield |
 |---|---|---|
+| 1.8.0 | 2026-12-05 | Built, **not yet installed**: set the location by ZIP code (engineer's menu > LOCATION), with the location's time zone, hurricane pages only near the coast, and Regional Observations anywhere. Tested in the browser preview only |
 | 1.7.0 | 2026-11-24 | **Installed now on both Shields**; verified on Shield 1: hold OK opens Retro Radio, stations play and the ticker names them. Includes the 1.5.x clouds and tropical map fix |
 | 1.5.1 | 2026-11-24 | Built, never installed (both Shields were unreachable; included in 1.7.0): tropical map fix plus the 1.5.0 clouds |
 | 1.5.0 | 2026-11-23 | Built, **not yet installed**: both Shields were off the network. Clouds as a weather effect (and for snow); see CHANGELOG-Launcher.md 2.12.1 |
@@ -26,6 +27,17 @@ without Android Studio.
 | 1.0.0 | 2026-11-06 | Installed; images and music missing, screen zoomed (fixed in 1.0.1) |
 
 ---
+
+## 1.8.0 — 2026-12-05
+**Added: set the location by ZIP code.** Retro Weather no longer has to show Milton, FL.
+- The engineer's menu (Down ×5) has a new first row, **LOCATION**, showing the ZIP code in use. OK opens **SET LOCATION**.
+- **SET LOCATION:** five big digits. Up/Down change a digit, Left/Right move between them, **OK** looks the ZIP code up and switches to it, **Rewind** goes back to Milton, FL, **Back** cancels. Remotes with number keys can type the digits.
+- The ZIP code is looked up with Zippopotam.us (Open-Meteo's geocoder as a backup); a ZIP code that isn't found shows a message and changes nothing.
+- The choice is saved on the Shield and kept after a restart.
+- Away from Milton: METAR comes from the nearest airport (as on the phone), the radar page is called LOCAL RADAR, and Gulf water, waves and rip currents are left out along with the Beach and Tides pages (those still show within 80 miles of Pensacola Beach).
+- **The location's time zone:** the clock, date, "updated" times, hourly voice, night dimming, radio stop time and the day/night satellite switch follow the location's time (from Open-Meteo), not the Shield's. At Milton on a Central-time Shield nothing changes.
+- **Hurricanes only near the coast:** the Tropical Update page, the hurricane-season countdown and the tropical ticker lines show only within 200 miles of the Gulf or Atlantic coast (or Puerto Rico and the Virgin Islands). Elsewhere the header counts down to the next season instead ("WINTER BEGINS IN 17 DAYS"), and the tropical data isn't downloaded.
+- **Regional Observations anywhere:** away from Milton the page lists the town itself plus up to 8 nearby towns, taken from the closest reporting airports within about 120 miles ("Missoula Intl" becomes MISSOULA). Around Milton it keeps its fixed list.
 
 ## 1.7.0 — 2026-11-24
 **Added: Retro Radio** (see RADIO-ANDROID-PLAN.md), the Roku Launcher's radio inside Retro Weather.

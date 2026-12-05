@@ -9,6 +9,7 @@ It follows the phone's **current location** instead of the fixed Milton, FL loca
 
 | Version | Date | Status on phone |
 |---|---|---|
+| 1.8.0 | 2026-12-05 | Built, **not yet installed**: set the location by ZIP code (engineer's menu > LOCATION), same as Shield 1.8.0. Tested in the browser preview only |
 | 1.7.0 | 2026-11-24 | **Installed on the phone** (not yet tried on it); the tablet wasn't reachable. Retro Radio with the FM button |
 | 1.6.1 | 2026-11-24 | **Installed on the phone and the tablet**: the tropical outlook map fits inside the panel |
 | 1.6.0 | 2026-11-23 | **Installed on the phone and the tablet**: clouds as a weather effect (and for snow) |
@@ -25,6 +26,10 @@ It follows the phone's **current location** instead of the fixed Milton, FL loca
 | 1.0.0 | 2026-11-09 | Installed; picture pushed to the left on the wide screen (fixed in 1.0.1) |
 
 ---
+
+## 1.8.0 — 2026-12-05
+**Added: set the location by ZIP code** (same as Shield 1.8.0). The engineer's menu has a new first row, **LOCATION** (DEVICE, or the ZIP code in use). Hold it to open **SET LOCATION**: tap ▲ / ▼ to change each digit, then **SET**. **USE MY LOCATION** goes back to following the phone; **CANCEL** closes it. While a ZIP code is set, the phone's own location is ignored (the screen saver uses the ZIP code too).
+Also as in Shield 1.8.0: the clock follows the location's time zone, hurricane content shows only within 200 miles of the Gulf or Atlantic coast (a next-season countdown replaces it elsewhere), and Regional Observations works anywhere, using nearby airports' towns.
 
 ## 1.7.0 — 2026-11-24
 **Added: Retro Radio** (see RADIO-ANDROID-PLAN.md), the Roku Launcher's radio inside Retro Weather.

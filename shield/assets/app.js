@@ -5,10 +5,15 @@
 
 // ---------- settings ----------
 
-const HOME = { city: 'Milton', region: 'FL', lat: 30.6604, lon: -87.0473 };   // ZIP 32570
+const HOME = { city: 'Milton', region: 'FL', lat: 30.6604, lon: -87.0473, zip: '32570' };
 // The phone build follows the device's location; the TV build stays at HOME
 const DEVICE_LOCATION = !!(window.Android && Android.usesDeviceLocation && Android.usesDeviceLocation());
-let LOC = Object.assign({}, HOME);
+// A location set by ZIP code in the engineer's menu (LOCATION), saved on this device. It replaces
+// HOME on the TV and the device's location on the phone, until it's reset.
+let pickedLoc = null;
+try { pickedLoc = JSON.parse(store('location') || 'null'); } catch (e) { pickedLoc = null; }
+if (!pickedLoc || !isFinite(pickedLoc.lat) || !isFinite(pickedLoc.lon)) pickedLoc = null;
+let LOC = Object.assign({}, pickedLoc || HOME);
 const METAR_IDS = ['KNSE', 'KPNS'];   // at HOME: NAS Whiting Field (Milton), then Pensacola
 // The Beach & Marine page covers Pensacola Beach and Navarre; shown only within this range
 const PENSACOLA_BEACH = { lat: 30.333, lon: -87.142 };
@@ -21,7 +26,7 @@ const REFRESH_SECS = 600;   // check the weather every 10 minutes
 const NIGHT_REFRESH_SECS = 1800;   // every 30 minutes during night dimming (unless there's a warning)
 // Night = the dimming hours from the engineer's menu (default 11 PM to 6 AM; Sunset/Sunrise use today's
 // times). With dimming off, the night data savings still use 11 PM to 6 AM.
-function isNight(d = new Date()) {
+function isNight(d = localTime()) {
     const on = settings.dimLevel > 0;
     const sun = (field, fallback) => data && data.daily && data.daily[field] ? minutesOf(data.daily[field][0]) : fallback;
     const start = on && settings.dimStart === 'sunset' ? sun('sunset', 23 * 60) : (on ? Number(settings.dimStart) : DIM.startHour) * 60;
@@ -121,10 +126,31 @@ const PAGE_DEFS = {
 };
 const ALL_PAGES = ['current', 'regional', 'hourly', 'radar', 'satellite', 'tropical', 'beach', 'tides', 'zone', 'extended', 'drone', 'almanac'];
 // Pages that only make sense around Milton and the Pensacola / Navarre beaches
-const LOCAL_PAGES = ['regional', 'beach', 'tides'];
+// (Regional Observations shows everywhere: away from here it finds its own nearby towns)
+const LOCAL_PAGES = ['beach', 'tides'];
 
 function nearHome() {
     return distanceMi(LOC.lat, LOC.lon, PENSACOLA_BEACH.lat, PENSACOLA_BEACH.lon) <= BEACH_RANGE_MI;
+}
+
+// Atlantic hurricanes: the tropical page, the hurricane-season countdown and the tropical ticker lines
+// only show within HURRICANE_RANGE_MI of the Gulf or Atlantic coast (or Puerto Rico and the Virgin Islands).
+// Elsewhere the header counts down to the next season of the year instead.
+const HURRICANE_RANGE_MI = 200;
+const ATLANTIC_COAST = [
+    [25.9, -97.2], [27.8, -97.4], [28.4, -96.4], [29.3, -94.8], [29.8, -93.3], [29.5, -91.5], [29.2, -90.0], [30.4, -88.9],
+    [30.4, -88.0], [30.4, -87.2], [30.2, -85.7], [29.7, -85.0], [29.1, -83.0], [27.8, -82.6], [26.1, -81.8], [24.6, -81.8],
+    [25.8, -80.1], [26.7, -80.0], [28.4, -80.6], [30.3, -81.4], [32.0, -80.9], [32.8, -79.9], [33.7, -78.9], [34.2, -77.9],
+    [35.2, -75.5], [36.9, -76.0], [38.3, -75.1], [39.4, -74.4], [40.6, -74.0], [41.1, -71.9], [41.7, -70.0], [42.4, -71.0],
+    [43.7, -70.2], [44.4, -68.2], [44.9, -67.0], [18.5, -66.1], [18.0, -66.6], [18.3, -64.9]
+];
+function nearAtlantic() {
+    return ATLANTIC_COAST.some(([lat, lon]) => distanceMi(LOC.lat, LOC.lon, lat, lon) <= HURRICANE_RANGE_MI);
+}
+
+// At Milton itself: the fixed METAR stations and the Santa Rosa County radar title only fit there
+function atHome() {
+    return distanceMi(LOC.lat, LOC.lon, HOME.lat, HOME.lon) < 5;
 }
 
 // Page rotation for the current location, without pages hidden in the engineer's menu;
@@ -134,7 +160,8 @@ function baseOrder() {
     const all = settings.arcade ? ALL_PAGES.concat('scores') : ALL_PAGES;
     // At night (screen dimmed) radar and satellite sit out, saving their downloads; storm mode brings them back
     const night = isNight();
-    const list = all.filter(k => (near || !LOCAL_PAGES.includes(k)) && !settings.hidden.has(k) && !(night && (k === 'radar' || k === 'satellite')));
+    const hurricanes = nearAtlantic();
+    const list = all.filter(k => (near || !LOCAL_PAGES.includes(k)) && (hurricanes || k !== 'tropical') && !settings.hidden.has(k) && !(night && (k === 'radar' || k === 'satellite')));
     return list.length ? list : ['current'];
 }
 
@@ -144,7 +171,16 @@ function stormOrder() {
 
 // Desktop preview only: ?wx=95 (weather code), ?storm=1 (fake warning), ?date=2026-12-24 (holiday theme)
 const TEST = window.Android ? new URLSearchParams('') : new URLSearchParams(location.search);
-function today() { return TEST.get('date') ? new Date(TEST.get('date') + 'T12:00:00') : new Date(); }
+function today() { return TEST.get('date') ? new Date(TEST.get('date') + 'T12:00:00') : localTime(); }
+
+// The location's own time. Open-Meteo gives the location's UTC offset with each forecast; this returns a
+// Date whose getHours(), getDate() and so on read in that time zone, so a Shield left on Central time
+// still shows Missoula's clock when it's set to Missoula. Before the first forecast, the device's time.
+// Only for showing and comparing times of day: timestamps (Date.now(), getTime()) stay real.
+function localTime(d = new Date()) {
+    if (!data || data.utcOffset == null) return d;
+    return new Date(d.getTime() + data.utcOffset * 1000 + d.getTimezoneOffset() * 60000);
+}
 
 // ---------- small helpers ----------
 
@@ -261,8 +297,8 @@ async function fetchAll(force) {
     // it really changes (SOURCE_EVERY); a skipped one comes back undefined and the last copy is kept.
     const near = nearHome();
     const extras = {
-        metar: getMetar, kp: getKp, aqi: getAqi, marine: getMarine, surf: getSurf, tropical: getTropical, tfrs: getTfrs,
-        regional: near ? getRegional : null, tides: near ? getTides : null, history: settings.arcade ? getHistory : null
+        metar: getMetar, kp: getKp, aqi: getAqi, marine: near ? getMarine : null, surf: near ? getSurf : null, tropical: nearAtlantic() ? getTropical : null, tfrs: getTfrs,
+        regional: getRegional, tides: near ? getTides : null, history: settings.arcade ? getHistory : null
     };
     const keys = Object.keys(extras).filter(k => extras[k] && (force || sourceDue(k)));
     const [data, alerts, ...vals] = await Promise.all([getJson(om), getAlerts()].concat(keys.map(k => extras[k]())));
@@ -279,7 +315,7 @@ async function fetchAll(force) {
         if (checked[k] != null) lastFetch[k] = { at: now.getTime(), day: now.toDateString(), lat: LOC.lat, lon: LOC.lon };
     }
     if (!data || !data.current || !data.daily) throw new Error('WEATHER SERVICE UNAVAILABLE');
-    return Object.assign({ loc: Object.assign({}, LOC), current: data.current, daily: data.daily, hourly: data.hourly, alerts }, got);
+    return Object.assign({ loc: Object.assign({}, LOC), utcOffset: data.utc_offset_seconds, current: data.current, daily: data.daily, hourly: data.hourly, alerts }, got);
 }
 
 // How often each extra source is fetched, in minutes ('day' = once a day). Current conditions,
@@ -302,7 +338,7 @@ let historyCache = null;   // { day: 'YYYY-MM-DD', loc, scores }
 
 // The year's records so far, from Open-Meteo's historical archive (fetched once a day)
 async function getHistory() {
-    const n = new Date();
+    const n = localTime();
     const day = n.getFullYear() + '-' + pad2(n.getMonth() + 1) + '-' + pad2(n.getDate());
     if (historyCache && historyCache.day === day && distanceMi(historyCache.lat, historyCache.lon, LOC.lat, LOC.lon) < 5) return historyCache.scores;
     const yest = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1);
@@ -322,12 +358,46 @@ async function getHistory() {
     return scores;
 }
 
-// Current conditions in the nearby towns, one Open-Meteo request for all of them
+// Current conditions in the nearby towns, one Open-Meteo request for all of them.
+// Around Milton: the fixed REGION list. Elsewhere: this town plus the nearest METAR airports' towns.
 async function getRegional() {
-    const lat = REGION.map(c => c[1]).join(','), lon = REGION.map(c => c[2]).join(',');
+    const towns = nearHome() ? REGION : await nearbyTowns();
+    if (!towns || !towns.length) return null;
+    const lat = towns.map(c => c[1]).join(','), lon = towns.map(c => c[2]).join(',');
     const j = await getJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto`);
-    if (!Array.isArray(j) || j.length !== REGION.length) return null;
-    return REGION.map((c, i) => Object.assign({ name: c[0] }, j[i].current || {}));
+    // One place comes back as an object, several as a list
+    const list = Array.isArray(j) ? j : j ? [j] : [];
+    if (list.length !== towns.length) return null;
+    return towns.map((c, i) => Object.assign({ name: c[0] }, list[i].current || {}));
+}
+
+// Up to 9 towns: this one, then the towns of the closest reporting airports within about 120 miles,
+// at least 12 miles apart. Airport names lose their "Intl", "Rgnl" and so on ("Missoula Intl, MT, US"
+// becomes MISSOULA). Kept until the location changes.
+let townsCache = null;
+async function nearbyTowns() {
+    if (townsCache && distanceMi(townsCache.lat, townsCache.lon, LOC.lat, LOC.lon) < 5) return townsCache.towns;
+    const towns = [[LOC.city.toUpperCase(), LOC.lat, LOC.lon]];
+    const box = [LOC.lat - 1.7, LOC.lon - 2.2, LOC.lat + 1.7, LOC.lon + 2.2].map(v => v.toFixed(2)).join(',');
+    const j = await getJson(`https://aviationweather.gov/api/data/metar?bbox=${box}&format=json`);
+    if (!Array.isArray(j)) return towns;   // try the airports again next time
+    const d = s => distanceMi(LOC.lat, LOC.lon, s.lat, s.lon);
+    const stations = j.filter(s => s.lat != null && s.lon != null && d(s) <= 120).sort((a, b) => d(a) - d(b));
+    for (const s of stations) {
+        if (towns.length >= REGION.length) break;
+        const name = townName(s);
+        if (!name || towns.some(t => t[0] === name || distanceMi(t[1], t[2], s.lat, s.lon) < 12)) continue;
+        towns.push([name, s.lat, s.lon]);
+    }
+    townsCache = { lat: LOC.lat, lon: LOC.lon, towns };
+    return towns;
+}
+
+const AIRPORT_WORDS = /\b(INTL|INTERNATIONAL|RGNL|REGIONAL|MUNI|MUNICIPAL|ARPT|AIRPORT|AIRPARK|AIR PARK|FLD|FIELD|CO|CNTY|COUNTY|MEML|MEMORIAL|NAS|AFB|ARMY|AAF|HELIPORT|EXEC|EXECUTIVE|INDUSTRIAL|AIRFIELD)\b\.?/g;
+function townName(s) {
+    let n = String(s.name || '').split(',')[0].split('/')[0].toUpperCase();
+    n = n.replace(AIRPORT_WORDS, '').replace(/\s+/g, ' ').trim();
+    return n || String(s.icaoId || '');
 }
 
 // High and low tides for two days, and the hourly water level for today (feet above MLLW)
@@ -409,7 +479,7 @@ async function getAlerts() {
 
 // Latest METAR from the nearest reporting airport
 async function getMetar() {
-    if (DEVICE_LOCATION) {
+    if (DEVICE_LOCATION || !atHome()) {
         // Every station within roughly 50 miles, then the closest one
         const box = [LOC.lat - 0.7, LOC.lon - 0.9, LOC.lat + 0.7, LOC.lon + 0.9].map(v => v.toFixed(2)).join(',');
         const near = await getJson(`https://aviationweather.gov/api/data/metar?bbox=${box}&format=json`);
@@ -634,7 +704,7 @@ function buildScores() {
 
 function renderScores(r) {
     const s = r.history;
-    ui.scoreHead.textContent = 'WEATHER CHAMPIONS OF ' + (s ? s.year : new Date().getFullYear());
+    ui.scoreHead.textContent = 'WEATHER CHAMPIONS OF ' + (s ? s.year : localTime().getFullYear());
     const fmt = { hot: v => fmtNum(v) + DEG, cold: v => fmtNum(v) + DEG, wet: v => v.toFixed(2) + ' IN', wind: v => fmtNum(v) + ' MPH' };
     for (const key of Object.keys(ui.scores)) {
         const list = s ? s[key] : [];
@@ -853,7 +923,7 @@ function renderRegional(r) {
     const list = r.regional;
     ui.reg.forEach((row, i) => {
         const c = list && list[i];
-        row.name.textContent = REGION[i][0];
+        row.name.textContent = c ? c.name : nearHome() ? REGION[i][0] : '';
         if (c && c.temperature_2m != null) {
             row.icon.src = iconFor(c.weather_code, c.is_day !== 0);
             row.icon.style.visibility = '';
@@ -861,8 +931,11 @@ function renderRegional(r) {
             row.cond.textContent = describe(c.weather_code);
             row.wind.textContent = windStr(c.wind_speed_10m, c.wind_direction_10m);
         } else {
+            // Away from Milton there may be fewer than 9 towns: leave the extra rows empty
+            const empty = !nearHome() && i > 0;
+            if (!c && !nearHome()) row.name.textContent = i ? '' : LOC.city.toUpperCase();
             row.icon.style.visibility = 'hidden';
-            row.temp.textContent = '--';
+            row.temp.textContent = empty ? '' : '--';
             row.cond.textContent = '';
             row.wind.textContent = '';
         }
@@ -890,7 +963,7 @@ function renderTides(r) {
         row.ht.textContent = e ? feet(e.v) : '';
     });
     // Rising or falling right now, from the hourly levels
-    const n = new Date();
+    const n = localTime();
     const hr = n.getHours() + n.getMinutes() / 60;
     const k = Math.min(t.levels.length - 2, Math.floor(hr));
     const level = t.levels[k] + (t.levels[k + 1] - t.levels[k]) * (hr - k);
@@ -1002,7 +1075,7 @@ function stormLine(s, loc) {
 }
 
 function seasonStr() {
-    const now = new Date();
+    const now = localTime();
     const mo = now.getMonth() + 1;
     if (mo >= 6 && mo <= 11) {
         const ends = new Date(now.getFullYear(), 10, 30, 23, 59, 59);
@@ -1018,7 +1091,7 @@ function daysToSeason(now) {
 
 // Short two-line banner for the middle of the header
 function seasonBanner() {
-    const now = new Date();
+    const now = localTime();
     const mo = now.getMonth() + 1;
     if (mo === 11 && now.getDate() === 30) return ['GAME OVER', 'THANKS FOR PLAYING'];   // last day of the season
     if (mo >= 6 && mo <= 11) {
@@ -1026,6 +1099,31 @@ function seasonBanner() {
         return ['HURRICANE SEASON', left === 0 ? 'LAST DAY' : left + (left === 1 ? ' DAY LEFT' : ' DAYS LEFT')];
     }
     return ['HURRICANE SEASON', 'STARTS IN ' + daysToSeason(now) + ' DAYS'];
+}
+
+// Away from the coast: the next season of the year (equinoxes and solstices, to the day)
+const YEAR_SEASONS = [[2, 20, 'SPRING'], [5, 21, 'SUMMER'], [8, 22, 'FALL'], [11, 21, 'WINTER']];
+function nextYearSeason(now) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    for (let y = now.getFullYear(); ; y++) {
+        for (const [m, d, name] of YEAR_SEASONS) {
+            const start = new Date(y, m, d);
+            if (start >= day) return { name, start, days: Math.round((start - day) / 86400000) };
+        }
+    }
+}
+
+function yearSeasonStr() {
+    const s = nextYearSeason(localTime());
+    if (s.days === 0) return 'TODAY IS THE FIRST DAY OF ' + s.name;
+    return s.name + ' BEGINS ' + s.start.toLocaleDateString('en-US', { month: 'short' }).toUpperCase() + ' ' + s.start.getDate() +
+        ' (' + s.days + (s.days === 1 ? ' DAY)' : ' DAYS)');
+}
+
+function yearSeasonBanner() {
+    const s = nextYearSeason(localTime());
+    if (s.days === 0) return ['FIRST DAY', 'OF ' + s.name];
+    return [s.name + ' BEGINS', s.days === 1 ? 'TOMORROW' : 'IN ' + s.days + ' DAYS'];
 }
 
 function renderBeach(r) {
@@ -1151,7 +1249,7 @@ function renderDrone(r) {
     const off = twilightOffset(r.loc.lat, d.time[0]);
     const dawn = minutesOf(d.sunrise[0]) - off, dusk = minutesOf(d.sunset[0]) + off;
     const twText = to12(Math.floor(dawn / 60), dawn % 60) + ' - ' + to12(Math.floor(dusk / 60), dusk % 60);
-    const now = new Date();
+    const now = localTime();
     const nowMin = now.getHours() * 60 + now.getMinutes();
     if (nowMin < dawn || nowMin > dusk) flag(1, 'NIGHT - ANTI-COLLISION LIGHTS REQUIRED');
 
@@ -1199,7 +1297,7 @@ function dayRange(a, b) {
 function tfrUntil(t) { return t.end ? ' UNTIL ' + shortDate(t.end) : ''; }
 function tfrDir(t, loc) { return t.center ? compass(bearingDeg(loc.lat, loc.lon, t.center.lat, t.center.lon)) : ''; }
 function shortDate(ms) {
-    const d = new Date(ms);
+    const d = localTime(new Date(ms));
     return d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase() + ' ' + d.getDate() + ' ' + to12(d.getHours(), d.getMinutes());
 }
 
@@ -1223,11 +1321,11 @@ function renderTicker(r, droneLevel) {
     }
     const hol = holiday(today());
     if (hol && hol.greeting) t += ' ... ' + hol.greeting;
-    t += ' ... ' + seasonStr();
+    t += ' ... ' + (nearAtlantic() ? seasonStr() : yearSeasonStr());
     t += ' ... AIR QUALITY ' + aqiStr(r.aqi);
     if (r.marine && r.marine.pcola) t += ' ... GULF WATER ' + fmtNum(r.marine.pcola.sea_surface_temperature) + DEG;
     if (r.surf && !r.surf.stale && r.surf.rip) t += ' ... RIP CURRENT RISK ' + r.surf.rip;
-    if (r.tropical && r.tropical.storms.length) t += ' ... ' + r.tropical.storms.length + ' ACTIVE ATLANTIC TROPICAL SYSTEM(S)';
+    if (nearAtlantic() && r.tropical && r.tropical.storms.length) t += ' ... ' + r.tropical.storms.length + ' ACTIVE ATLANTIC TROPICAL SYSTEM(S)';
     t += ' ... UPDATED ' + timeNow() + (DEVICE_LOCATION
         ? ' ... SWIPE TO CHANGE PAGES, DOUBLE-TAP TO REFRESH, TAP ♪ FOR MUSIC, FM FOR RETRO RADIO ...'
         : ' ... LEFT/RIGHT CHANGE PAGES, OK REFRESHES, HOLD OK FOR RETRO RADIO, PLAY/PAUSE FOR MUSIC ...');
@@ -1312,7 +1410,7 @@ let satTimer = null;
 function satProduct() {
     const d = data && data.daily;
     if (!d) return 'IR';
-    const now = new Date();
+    const now = localTime();
     const mins = now.getHours() * 60 + now.getMinutes();
     return mins > minutesOf(d.sunrise[0]) + 30 && mins < minutesOf(d.sunset[0]) - 30 ? 'VIS' : 'IR';
 }
@@ -1481,7 +1579,7 @@ function applyTheme() {
 function updateBanner() {
     const hol = holiday(today());
     const showHoliday = hol && Math.floor(Date.now() / 10000) % 2 === 0;
-    const [a, b] = showHoliday ? hol.banner : seasonBanner();
+    const [a, b] = showHoliday ? hol.banner : nearAtlantic() ? seasonBanner() : yearSeasonBanner();
     $('season1').textContent = a;
     $('season2').textContent = b;
     $('season').style.display = alertActive ? 'none' : '';
@@ -1600,7 +1698,7 @@ function minutesOf(iso) { return parseInt(iso.substr(11, 2), 10) * 60 + parseInt
 function to12(h, mins) { return ((h % 12) || 12) + ':' + pad2(mins) + ' ' + (h >= 12 ? 'PM' : 'AM'); }
 function clock12(iso) { return to12(parseInt(iso.substr(11, 2), 10), parseInt(iso.substr(14, 2), 10)); }
 function hourLabel(iso) { const h = parseInt(iso.substr(11, 2), 10); return ((h % 12) || 12) + ' ' + (h >= 12 ? 'PM' : 'AM'); }
-function timeNow() { const n = new Date(); return to12(n.getHours(), n.getMinutes()); }
+function timeNow() { const n = localTime(); return to12(n.getHours(), n.getMinutes()); }
 
 // Moon phase at the given date, e.g. "WAXING GIBBOUS 72%"
 function moonStr(dateStr) {
@@ -1649,7 +1747,7 @@ function compass(deg) {
 // ---------- clock, pages, ticker ----------
 
 function tickClock() {
-    const n = new Date();
+    const n = localTime();
     const h = n.getHours();
     $('clock').textContent = ((h % 12) || 12) + ':' + pad2(n.getMinutes()) + ':' + pad2(n.getSeconds()) + ' ' + (h >= 12 ? 'PM' : 'AM');
     $('date').textContent = n.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase() + ' ' +
@@ -1677,7 +1775,7 @@ let pageTimer = null;
 function showPage(i) {
     const key = order[i];
     Object.keys(groups).forEach(k => { groups[k].style.display = k === key ? 'block' : 'none'; });
-    $('pageTitle').textContent = PAGE_DEFS[key].title;
+    $('pageTitle').textContent = key === 'radar' && !atHome() ? 'LOCAL RADAR' : PAGE_DEFS[key].title;
     pageIdx = i;
     clearTimeout(pageTimer);
     pageTimer = setTimeout(() => showPage((pageIdx + 1) % order.length), PAGE_DEFS[key].secs * settings.pageTime * 1000);
@@ -2002,7 +2100,7 @@ function checkRadioStop() {
     const [hm, ap] = radioStopAt.split(' ');
     const [h, mins] = hm.split(':').map(Number);
     const stop = (h % 12 + (ap === 'PM' ? 12 : 0)) * 60 + mins;
-    const d = new Date(), now = d.getHours() * 60 + d.getMinutes();
+    const d = localTime(), now = d.getHours() * 60 + d.getMinutes();
     if (now < stop || now >= stop + 30) return;
     musicMode = 'off';
     store('musicMode', 'off');
@@ -2291,24 +2389,27 @@ const STATES = {
 };
 
 let haveDeviceLocation = false;
+let deviceLoc = null;   // the phone's last reported location, kept while a ZIP code is set
 
 // From MainActivity: the phone's position and town name; refetch when it really moved
 window.onLocation = loc => {
-    const first = !haveDeviceLocation;
-    const moved = distanceMi(LOC.lat, LOC.lon, loc.lat, loc.lon);
-    haveDeviceLocation = true;
-    LOC = {
+    deviceLoc = {
         lat: loc.lat, lon: loc.lon,
         city: loc.city || 'YOUR LOCATION',
         region: STATES[loc.region] || loc.region || ''
     };
+    if (pickedLoc) return;   // a ZIP code set in the engineer's menu wins over the device
+    const first = !haveDeviceLocation;
+    const moved = distanceMi(LOC.lat, LOC.lon, loc.lat, loc.lon);
+    haveDeviceLocation = true;
+    LOC = Object.assign({}, deviceLoc);
     log(`location: ${LOC.city}, ${LOC.region} (${LOC.lat.toFixed(3)}, ${LOC.lon.toFixed(3)})`);
     if (first || moved > 3) refresh();
 };
 
 // Location permission refused or unavailable: show the home forecast instead
 window.onLocationDenied = () => {
-    if (haveDeviceLocation) return;
+    if (haveDeviceLocation || pickedLoc) return;
     showToast('LOCATION OFF - SHOWING ' + HOME.city.toUpperCase() + ', ' + HOME.region);
     if (!data) refresh();
 };
@@ -2450,6 +2551,7 @@ const SOURCES = [['weather', 'WEATHER'], ['alerts', 'NWS ALERTS'], ['metar', 'ME
 function engItems() {
     const cycle = (list, v) => list[(list.indexOf(v) + 1) % list.length];
     const left = [
+        { label: 'LOCATION', value: () => pickedLoc ? 'ZIP ' + pickedLoc.zip : DEVICE_LOCATION ? 'DEVICE' : 'ZIP ' + HOME.zip, act: () => openZip() },
         { label: 'HOURLY VOICE', value: () => settings.voice ? 'ON' : 'OFF', act: () => { settings.voice = !settings.voice; store('voice', settings.voice ? 'on' : 'off'); } },
         { label: 'PAGE TIME', value: () => settings.pageTime + 'X', act: () => { settings.pageTime = cycle(PAGE_TIMES, settings.pageTime); store('pageTime', String(settings.pageTime)); } },
         {
@@ -2468,7 +2570,7 @@ function engItems() {
         { label: 'PREVIEW STORM MODE', value: () => preview.storm ? 'ON' : 'OFF', act: () => { preview.storm = !preview.storm; if (data) render(data); showPage(0); } },
         { label: 'PREVIEW HOLIDAY', value: () => (preview.theme || 'OFF').toUpperCase(), act: () => { preview.theme = cycle([''].concat(Object.keys(THEMES)), preview.theme); applyTheme(); } },
         { label: 'PREVIEW WEATHER FX', value: () => preview.fx, act: () => { preview.fx = cycle(FX_CHOICES, preview.fx); setEffects(data && data.current); } },
-        { label: 'TEST HOURLY VOICE', value: () => '', act: () => { if (data) speakTime(new Date()); } },
+        { label: 'TEST HOURLY VOICE', value: () => '', act: () => { if (data) speakTime(localTime()); } },
         { label: 'TEST ALERT CHIME', value: () => '', act: () => announce('This is a test of the Retro Weather alert system. This is only a test.') },
         { label: 'REFRESH DATA NOW', value: () => '', act: () => refresh(true) },
         { label: 'RETRO RADIO', value: () => musicMode === 'radio' && radioStation ? radioStation.name : 'OFF', act: () => { closeEng(); openRadio(); } },
@@ -2516,6 +2618,7 @@ function closeEng() {
 }
 
 function renderEng() {
+    if (zipOpen) { renderZip(); return; }
     const e = $('eng');
     e.textContent = '';
     label(e, 0, 14, 44, YELLOW, 1680, 'center').textContent = 'ENGINEERING MENU - AUTHORIZED PERSONNEL ONLY';
@@ -2525,12 +2628,13 @@ function renderEng() {
         const x = 40 + (i % 4) * 405, y = 76 + Math.floor(i / 4) * 34;
         label(e, x, y, 24, CYAN, 200).textContent = name;
         const v = label(e, x + 200, y, 24, !s ? WHITE : s.ok ? GREEN : RED, 200);
-        v.textContent = !s ? 'OFF' : (s.ok ? 'OK ' : 'FAIL ') + (s.at ? to12(s.at.getHours(), s.at.getMinutes()) : '');
+        const at = s && s.at ? localTime(s.at) : null;
+        v.textContent = !s ? 'OFF' : (s.ok ? 'OK ' : 'FAIL ') + (at ? to12(at.getHours(), at.getMinutes()) : '');
     });
     const up = Math.floor((Date.now() - START_TIME) / 60000);
     const ver = window.Android && Android.version ? Android.version() : 'PREVIEW';
     label(e, 40, 186, 26, WHITE, 1600).textContent = 'VERSION ' + ver + '    UPTIME ' + Math.floor(up / 60) + 'H ' + (up % 60) + 'M    NEXT REFRESH ' +
-        (nextRefreshAt ? to12(nextRefreshAt.getHours(), nextRefreshAt.getMinutes()) : '--') +
+        (nextRefreshAt ? to12(localTime(nextRefreshAt).getHours(), localTime(nextRefreshAt).getMinutes()) : '--') +
         (DEVICE_LOCATION ? '    TAP = SELECT, HOLD = CHANGE, BACK = CLOSE' : '    BACK = CLOSE');
     const cols = engItems();
     // Rows shrink a little when a column is long, so all of them fit above the panel's bottom edge
@@ -2601,6 +2705,7 @@ function flashSelected() {
 }
 
 function engKey(name) {
+    if (zipOpen) { zipKey(name); return; }
     const cols = engItems();
     if (name === 'back' || name === 'menu') { closeEng(); return; }
     if (name === 'up') engRow = (engRow + cols[engCol].length - 1) % cols[engCol].length;
@@ -2608,6 +2713,138 @@ function engKey(name) {
     else if (name === 'left' || name === 'right') { engCol = 1 - engCol; engRow = Math.min(engRow, cols[engCol].length - 1); }
     else if (name === 'ok') cols[engCol][engRow].act();
     if (engOpen) renderEng();
+}
+
+// ---------- set location (engineer's menu > LOCATION) ----------
+// A US ZIP code, entered a digit at a time: Up/Down change the digit, Left/Right move, OK looks it up and
+// saves it, Rewind goes back to Milton (or, on the phone, the device's location), Back cancels.
+// On the phone, tap the arrows and buttons. Number keys, on remotes that have them, type digits.
+
+let zipOpen = false, zipDigits = [], zipPos = 0, zipMsg = '', zipMsgColor = WHITE, zipBusy = false;
+
+function openZip() {
+    zipOpen = true;
+    zipDigits = ((pickedLoc && pickedLoc.zip) || HOME.zip).split('');
+    zipPos = 0;
+    zipMsg = '';
+    zipBusy = false;
+    renderEng();
+}
+
+function closeZip() {
+    zipOpen = false;
+    renderEng();
+}
+
+const placeName = l => (l.city + (l.region ? ', ' + l.region : '')).toUpperCase();
+const resetName = () => DEVICE_LOCATION ? 'MY LOCATION' : placeName(HOME);
+
+function renderZip() {
+    const e = $('eng');
+    e.textContent = '';
+    const tap = (el, act) => {
+        el.style.pointerEvents = 'auto';
+        el.addEventListener('touchend', ev => { ev.preventDefault(); ev.stopPropagation(); zipKey(act); });
+        el.addEventListener('click', () => zipKey(act));
+        return el;
+    };
+    label(e, 0, 14, 44, YELLOW, 1680, 'center').textContent = 'SET LOCATION';
+    label(e, 0, 78, 30, WHITE, 1680, 'center').textContent = 'NOW SHOWING ' + placeName(LOC) +
+        (pickedLoc ? ' (ZIP ' + pickedLoc.zip + ')' : DEVICE_LOCATION && haveDeviceLocation ? ' (YOUR LOCATION)' : ' (HOME)');
+    label(e, 0, 128, 30, CYAN, 1680, 'center').textContent = 'ENTER A US ZIP CODE';
+    const w = 150, gap = 36, x0 = (1680 - (5 * w + 4 * gap)) / 2, y = 270;
+    zipDigits.forEach((d, i) => {
+        const x = x0 + i * (w + gap), sel = i === zipPos;
+        tap(label(e, x, y - 82, 60, sel ? YELLOW : CYAN, w, 'center'), 'up' + i).textContent = '▲';
+        tap(box(e, x, y, w, 180, sel ? YELLOW : '#101a5a'), 'sel' + i);
+        const n = label(e, x, y + 12, 140, sel ? '#101030' : WHITE, w, 'center');
+        n.classList.remove('sh');
+        n.style.pointerEvents = 'none';
+        n.textContent = d;
+        tap(label(e, x, y + 190, 60, sel ? YELLOW : CYAN, w, 'center'), 'down' + i).textContent = '▼';
+    });
+    label(e, 0, 556, 32, zipMsgColor, 1680, 'center').textContent = zipMsg;
+    // Buttons: tap targets on the phone, a reminder of the remote's keys on the TV
+    const btns = [['ok', DEVICE_LOCATION ? 'SET' : 'OK = SET'], ['rew', (DEVICE_LOCATION ? '' : 'REWIND = ') + 'USE ' + resetName()],
+        ['back', DEVICE_LOCATION ? 'CANCEL' : 'BACK = CANCEL']];
+    const bw = 500, bx = (1680 - (3 * bw + 2 * 30)) / 2;
+    btns.forEach(([act, text], i) => {
+        const x = bx + i * (bw + 30);
+        const b = tap(box(e, x, 618, bw, 64, '#101a5a'), act);
+        b.style.border = '3px solid ' + CYAN;
+        b.style.boxSizing = 'border-box';
+        const t = label(e, x, 632, 30, WHITE, bw, 'center');
+        t.style.pointerEvents = 'none';
+        t.textContent = text;
+    });
+    if (!DEVICE_LOCATION) label(e, 0, 694, 24, CYAN, 1680, 'center').textContent = 'UP/DOWN CHANGE A DIGIT, LEFT/RIGHT MOVE';
+}
+
+function zipKey(name) {
+    if (zipBusy) return;   // wait for the lookup
+    const m = /^(up|down|sel)(\d)$/.exec(name);
+    if (m) { zipPos = Number(m[2]); name = m[1] === 'sel' ? '' : m[1]; }
+    if (name === 'back' || name === 'menu') { closeZip(); return; }
+    if (name === 'up' || name === 'down') zipDigits[zipPos] = String((Number(zipDigits[zipPos]) + (name === 'up' ? 1 : 9)) % 10);
+    else if (name === 'left') zipPos = (zipPos + 4) % 5;
+    else if (name === 'right') zipPos = (zipPos + 1) % 5;
+    else if (/^\d$/.test(name)) { zipDigits[zipPos] = name; zipPos = Math.min(zipPos + 1, 4); }
+    else if (name === 'ok') { setZip(zipDigits.join('')); return; }
+    else if (name === 'rew') { resetLocation(); return; }
+    zipMsg = '';
+    renderEng();
+}
+
+// ZIP code to town and coordinates: Zippopotam.us, then Open-Meteo's geocoder as a backup
+async function lookupZip(zip) {
+    const z = await getJson('https://api.zippopotam.us/us/' + zip);
+    const p = z && z.places && z.places[0];
+    if (p && isFinite(parseFloat(p.latitude)) && isFinite(parseFloat(p.longitude))) {
+        return { zip, city: p['place name'] || zip, region: p['state abbreviation'] || '', lat: parseFloat(p.latitude), lon: parseFloat(p.longitude) };
+    }
+    const g = await getJson('https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&countryCode=US&name=' + zip);
+    const list = (g && g.results) || [];
+    const r = list.find(x => (x.postcodes || []).includes(zip)) || list[0];
+    if (!r) return null;
+    return { zip, city: r.name || zip, region: STATES[r.admin1] || r.admin1 || '', lat: r.latitude, lon: r.longitude };
+}
+
+async function setZip(zip) {
+    zipBusy = true;
+    zipMsg = 'LOOKING UP ZIP ' + zip + '...';
+    zipMsgColor = WHITE;
+    renderEng();
+    const loc = await lookupZip(zip).catch(() => null);
+    zipBusy = false;
+    if (!zipOpen) return;
+    if (!loc) {
+        zipMsg = 'ZIP ' + zip + ' NOT FOUND - CHECK IT, OR THE CONNECTION';
+        zipMsgColor = RED;
+        renderEng();
+        return;
+    }
+    pickedLoc = loc;
+    store('location', JSON.stringify(loc));
+    moveTo(Object.assign({}, loc), 'LOCATION SET: ' + placeName(loc));
+}
+
+// Back to Milton on the TV, or the device's location on the phone
+function resetLocation() {
+    pickedLoc = null;
+    store('location', '');
+    const back = DEVICE_LOCATION && deviceLoc ? deviceLoc : HOME;
+    haveDeviceLocation = back === deviceLoc;
+    moveTo(Object.assign({}, back), 'LOCATION SET: ' + (back === deviceLoc ? 'MY LOCATION' : placeName(HOME)));
+}
+
+function moveTo(loc, msg) {
+    LOC = loc;
+    log(`location set: ${LOC.city}, ${LOC.region} (${LOC.lat.toFixed(3)}, ${LOC.lon.toFixed(3)})`);
+    zipOpen = false;
+    closeEng();
+    showToast(msg);
+    setTicker('NEW LOCATION ... CONTACTING WEATHER SERVICE ... PLEASE STAND BY');
+    refresh(true);
 }
 
 // Down pressed 5 times within 3 seconds opens the menu; returns true when it did
@@ -2665,6 +2902,7 @@ window.onRemote = name => {
 document.addEventListener('keydown', e => {
     const map = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'ok', ' ': 'play', MediaPlayPause: 'play',
         t: 'test', b: 'rew', a: 'ff', m: 'menu', r: 'radio', Escape: 'back' };
+    if (zipOpen && /^\d$/.test(e.key) && !window.Android) { window.onRemote(e.key); e.preventDefault(); return; }
     if (map[e.key] && !window.Android) { window.onRemote(map[e.key]); e.preventDefault(); }
 });
 
@@ -2712,9 +2950,10 @@ function start() {
         setupTouch();
         // Use a location the phone already has, otherwise wait briefly for one before showing home
         const known = Android.getLocation();
-        if (known) {
-            window.onLocation(JSON.parse(known));
-        } else {
+        if (known) window.onLocation(JSON.parse(known));
+        if (pickedLoc) {
+            refresh();
+        } else if (!known) {
             $('status').textContent = 'FINDING YOUR LOCATION...';
             setTimeout(() => { if (!haveDeviceLocation && !data) refresh(); }, 10000);
         }

@@ -2,8 +2,8 @@
 <!-- Retro Weather for Android TV (NVIDIA Shield). Built by tools/build_shield.ps1 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.retroweather.tv"
-    android:versionCode="15"
-    android:versionName="1.7.0">
+    android:versionCode="16"
+    android:versionName="1.8.0">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="30" />
     <uses-permission android:name="android.permission.INTERNET" />

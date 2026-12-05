@@ -218,6 +218,12 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_MEDIA_REWIND: name = "rew"; break;
             case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD: name = "ff"; break;
             case KeyEvent.KEYCODE_MENU: name = "menu"; break;
+            // Number keys (remotes that have them) type digits in the engineer's menu's ZIP code entry
+            case KeyEvent.KEYCODE_0: case KeyEvent.KEYCODE_1: case KeyEvent.KEYCODE_2: case KeyEvent.KEYCODE_3:
+            case KeyEvent.KEYCODE_4: case KeyEvent.KEYCODE_5: case KeyEvent.KEYCODE_6: case KeyEvent.KEYCODE_7:
+            case KeyEvent.KEYCODE_8: case KeyEvent.KEYCODE_9:
+                if (menuOpen) name = String.valueOf(e.getKeyCode() - KeyEvent.KEYCODE_0);
+                break;
             // Back closes the secret menu while it's open; otherwise it leaves the app as usual
             case KeyEvent.KEYCODE_BACK: if (menuOpen) name = "back"; break;
             default: break;

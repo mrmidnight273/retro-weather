@@ -9,7 +9,7 @@ A 90s-style local weather channel, with live data, chiptunes, storm mode, holida
 | NVIDIA Shield (Android TV), with a screen saver | `shield/` | `com.retroweather.tv` | [CHANGELOG-Shield.md](CHANGELOG-Shield.md) |
 | Android phones and tablets, with a screen saver | `phone/` + `shield/` | `com.retroweather.phone` | [CHANGELOG-Phone.md](CHANGELOG-Phone.md) |
 
-The Shield and phone apps share one web app (`shield/assets`) and one set of Java code (`shield/src`). The phone build only swaps in `phone/AndroidManifest.xml`, and follows the device's location instead of Milton, FL.
+The Shield and phone apps share one web app (`shield/assets`) and one set of Java code (`shield/src`). The phone build only swaps in `phone/AndroidManifest.xml`, and follows the device's location instead of Milton, FL. Both can be set to any US ZIP code in the engineer's menu (LOCATION).
 
 Weather data comes from public sources such as the National Weather Service, Open-Meteo, the FAA and Iowa State's Mesonet. No API keys are needed.
 
