@@ -114,7 +114,9 @@ const PAGE_DEFS = {
     regional: { title: 'REGIONAL OBSERVATIONS', secs: 12 },
     hourly: { title: 'HOURLY FORECAST', secs: 10 },
     radar: { title: DEVICE_LOCATION ? 'LOCAL RADAR' : 'SANTA ROSA COUNTY RADAR', secs: 16 },
+    hires: { title: 'HI-RES RADAR', secs: 16 },
     satellite: { title: 'GOES-EAST SATELLITE', secs: 14 },
+    watervapor: { title: 'WATER VAPOR', secs: 14 },
     tropical: { title: 'TROPICAL UPDATE', secs: 14 },
     beach: { title: 'BEACH & MARINE', secs: 12 },
     tides: { title: 'PENSACOLA BAY TIDES', secs: 12 },
@@ -124,7 +126,7 @@ const PAGE_DEFS = {
     drone: { title: 'PART 107 FLIGHT CONDITIONS', secs: 15 },
     almanac: { title: 'ALMANAC', secs: 10 }
 };
-const ALL_PAGES = ['current', 'regional', 'hourly', 'radar', 'satellite', 'tropical', 'beach', 'tides', 'zone', 'extended', 'drone', 'almanac'];
+const ALL_PAGES = ['current', 'regional', 'hourly', 'radar', 'hires', 'satellite', 'watervapor', 'tropical', 'beach', 'tides', 'zone', 'extended', 'drone', 'almanac'];
 // Pages that only make sense around Milton and the Pensacola / Navarre beaches
 // (Regional Observations shows everywhere: away from here it finds its own nearby towns)
 const LOCAL_PAGES = ['beach', 'tides'];
@@ -158,15 +160,19 @@ function atHome() {
 function baseOrder() {
     const near = nearHome();
     const all = settings.arcade ? ALL_PAGES.concat('scores') : ALL_PAGES;
-    // At night (screen dimmed) radar and satellite sit out, saving their downloads; storm mode brings them back
+    // At night (screen dimmed) the radar and satellite pages sit out, saving their downloads; storm mode brings them back
     const night = isNight();
     const hurricanes = nearAtlantic();
-    const list = all.filter(k => (near || !LOCAL_PAGES.includes(k)) && (hurricanes || k !== 'tropical') && !settings.hidden.has(k) && !(night && (k === 'radar' || k === 'satellite')));
+    const list = all.filter(k => (near || !LOCAL_PAGES.includes(k)) && (hurricanes || k !== 'tropical') && (radarSite || k !== 'hires') &&
+        !settings.hidden.has(k) && !(night && MAP_PAGES.includes(k)));
     return list.length ? list : ['current'];
 }
 
+const MAP_PAGES = ['radar', 'hires', 'satellite', 'watervapor'];
+
+// Storm mode: the close-up radar takes a turn when the nearest radar site is known
 function stormOrder() {
-    return ['alert', 'radar', 'current', 'alert', 'radar', 'satellite', 'alert', 'radar', 'hourly'];
+    return ['alert', 'radar', 'current', 'alert', radarSite ? 'hires' : 'radar', 'satellite', 'alert', 'radar', 'hourly'];
 }
 
 // Desktop preview only: ?wx=95 (weather code), ?storm=1 (fake warning), ?date=2026-12-24 (holiday theme)
@@ -301,7 +307,8 @@ async function fetchAll(force) {
         regional: getRegional, tides: near ? getTides : null, history: settings.arcade ? getHistory : null
     };
     const keys = Object.keys(extras).filter(k => extras[k] && (force || sourceDue(k)));
-    const [data, alerts, ...vals] = await Promise.all([getJson(om), getAlerts()].concat(keys.map(k => extras[k]())));
+    const [data, alerts, site, ...vals] = await Promise.all([getJson(om), getAlerts(), nearestRadar()].concat(keys.map(k => extras[k]())));
+    radarSite = site;
     const got = {};
     keys.forEach((k, i) => { got[k] = vals[i]; });
     if (got.marine && !Object.keys(got.marine).length) got.marine = null;
@@ -641,7 +648,7 @@ function buildSatellite() {
     }
     box(g, 30 + 360 - 12, 310 - 3, 24, 6, YELLOW);
     box(g, 30 + 360 - 3, 310 - 12, 6, 24, YELLOW);
-    label(g, 800, 10, 46, YELLOW, 840).textContent = 'GULF COAST FROM SPACE';
+    ui.satHead = label(g, 800, 10, 46, YELLOW, 840);
     ui.satKind = label(g, 800, 75, 38, WHITE, 840);
     ui.satFrameLbl = label(g, 800, 130, 38, WHITE, 840);
     ui.satText = wrap(label(g, 800, 210, 34, CYAN, 840), 300);
@@ -1416,7 +1423,7 @@ function satProduct() {
 }
 
 function satUrl(product, ts) {
-    // A wider view than the radar: roughly the north-central Gulf Coast
+    // A wider view than the radar, about 500 by 370 miles, centered on the location
     const box = [LOC.lon - 3.6, LOC.lat - 2.65, LOC.lon + 3.6, LOC.lat + 2.65].map(v => v.toFixed(2)).join(',');
     return 'https://mesonet.agron.iastate.edu/GIS/radmap.php?width=720&height=620&bbox=' + box +
         '&layers%5B%5D=goes&goes_product=' + product + '&layers%5B%5D=places&ts=' + ts;
@@ -1426,6 +1433,7 @@ function satUrl(product, ts) {
 // the satellite page comes up; only frames it doesn't already have are downloaded.
 function ensureSatellite() {
     const product = satProduct();
+    ui.satHead.textContent = nearHome() ? 'GULF COAST FROM SPACE' : LOC.city.toUpperCase() + ' AREA FROM SPACE';
     ui.satKind.textContent = product === 'VIS' ? 'VISIBLE (DAYTIME)' : 'INFRARED (NIGHT)';
     ui.satText.textContent = (product === 'VIS'
         ? 'SUNLIGHT ON THE CLOUDS, AS SEEN FROM 22,000 MILES UP.'
@@ -1447,6 +1455,129 @@ function showSatFrame(idx) {
 function onSatTick() {
     satStep = (satStep + 1) % (SAT_FRAMES + 3);
     showSatFrame(Math.min(satStep, SAT_FRAMES - 1));
+}
+
+// ---------- hi-res radar and water vapor ----------
+
+// Nearest NWS Doppler radar (WSR-88D), from the NWS radar station list (fetched once per run).
+// The Iowa Environmental Mesonet names its single-site images by the 3-letter id: KMSX -> MSX.
+let radarSite = null;   // { id: 'MSX', name: 'KMSX', dist, dir }
+let radarStations = null, radarSiteFor = null;
+async function nearestRadar() {
+    if (radarSiteFor && distanceMi(radarSiteFor.lat, radarSiteFor.lon, LOC.lat, LOC.lon) < 5) return radarSiteFor.site;
+    if (!radarStations) {
+        const j = await getJson('https://api.weather.gov/radar/stations?stationType=WSR-88D');
+        const list = ((j && j.features) || []).map(f => ({
+            name: String((f.properties && f.properties.id) || ''),
+            lon: f.geometry && f.geometry.coordinates && f.geometry.coordinates[0],
+            lat: f.geometry && f.geometry.coordinates && f.geometry.coordinates[1]
+        })).filter(s => s.name.length === 4 && isFinite(s.lat) && isFinite(s.lon));
+        if (!list.length) return radarSite;   // try again next refresh; keep any site we had
+        radarStations = list;
+    }
+    const d = s => distanceMi(LOC.lat, LOC.lon, s.lat, s.lon);
+    const best = radarStations.slice().sort((a, b) => d(a) - d(b))[0];
+    // Past about 230 miles a single radar can't see the location's weather
+    const site = best && d(best) <= 230 ? {
+        id: best.name.slice(1), name: best.name, dist: d(best),
+        dir: compass(bearingDeg(LOC.lat, LOC.lon, best.lat, best.lon))
+    } : null;
+    radarSiteFor = { lat: LOC.lat, lon: LOC.lon, site };
+    return site;
+}
+
+// A looping map page like the radar page: frames, a loading/unavailable line, and a crosshair on the location
+function buildLoopPage(count, heading) {
+    const g = page();
+    box(g, 22, -8, 736, 636, '#000');
+    const lp = { g, count, frames: [], step: 0, timer: null };
+    lp.status = label(g, 30, 290, 40, WHITE, 720, 'center');
+    for (let i = 0; i < count; i++) {
+        const f = image(g, 30, 0, 720, 620);
+        f.style.visibility = 'hidden';
+        lp.frames.push(f);
+    }
+    box(g, 30 + 360 - 14, 310 - 3, 28, 6, YELLOW);
+    box(g, 30 + 360 - 3, 310 - 14, 6, 28, YELLOW);
+    lp.marker = label(g, 30 + 360 + 18, 310 - 20, 30, YELLOW);
+    lp.head = label(g, 800, 10, 46, YELLOW, 840);
+    lp.head.textContent = heading;
+    lp.frameLbl = label(g, 800, 75, 38, WHITE, 840);
+    lp.text = wrap(label(g, 800, 150, 34, CYAN, 840), 400);
+    lp.credit = label(g, 800, 570, 26, CYAN, 840);
+    lp.show = idx => {
+        lp.frames.forEach((f, i) => { f.style.visibility = i === idx ? 'visible' : 'hidden'; });
+        const ago = (count - 1 - idx) * lp.stepMin, hrs = Math.floor(ago / 60), mins = ago % 60;
+        lp.frameLbl.textContent = ago === 0 ? 'LATEST IMAGE' : (hrs ? hrs + ' HR ' : '') + (mins ? mins + ' MIN ' : '') + 'EARLIER';
+    };
+    // Play the loop, then hold on the latest frame for a moment
+    lp.tick = () => { lp.step = (lp.step + 1) % (count + lp.hold); lp.show(Math.min(lp.step, count - 1)); };
+    return lp;
+}
+
+const LOOPS = {};
+
+// HI-RES RADAR: the nearest radar's own super-resolution reflectivity (N0B), zoomed in to about
+// 80 by 60 miles around the location. The regional radar page is a mosaic at lower resolution.
+const HIRES_FRAMES = 8, HIRES_STEP_MIN = 10;
+function buildHires() {
+    const lp = buildLoopPage(HIRES_FRAMES, 'CLOSE-UP DOPPLER RADAR');
+    Object.assign(lp, { stepMin: HIRES_STEP_MIN, hold: 4, ms: 650 });
+    lp.credit.textContent = 'NWS NEXRAD SUPER-RES VIA IOWA ENVIRONMENTAL MESONET';
+    lp.ensure = ensureHires;
+    LOOPS.hires = lp;
+    return lp.g;
+}
+
+function hiresUrl(ts) {
+    const box = [LOC.lon - 0.75, LOC.lat - 0.47, LOC.lon + 0.75, LOC.lat + 0.47].map(v => v.toFixed(3)).join(',');
+    return 'https://mesonet.agron.iastate.edu/GIS/radmap.php?width=720&height=620&bbox=' + box +
+        '&layers%5B%5D=ridge&ridge_radar=' + radarSite.id + '&ridge_product=N0B' +
+        '&layers%5B%5D=uscounties&layers%5B%5D=places&layers%5B%5D=interstates&ts=' + ts;
+}
+
+// Frames every 10 minutes, ending 12 to 22 minutes ago: the map service takes the first scan in the
+// 10 minutes after each time asked for, so asking that far back means the scan is already there.
+function ensureHires() {
+    const lp = LOOPS.hires;
+    if (!radarSite) { lp.status.textContent = 'NO RADAR SITE NEARBY'; lp.status.style.display = ''; return; }
+    lp.marker.textContent = LOC.city.toUpperCase();
+    lp.text.textContent = 'RADAR ' + radarSite.name + ', ' + fmtNum(radarSite.dist) + ' MI ' + radarSite.dir + '.' + NL +
+        'LAST ' + ((HIRES_FRAMES - 1) * HIRES_STEP_MIN) + ' MINUTES, LOOPING.' + NL + NL +
+        'FULL DETAIL FROM THE NEAREST RADAR, SHARP ENOUGH TO PICK OUT STORM CELLS, HOOKS AND BOW ECHOES.';
+    const place = LOC.lat.toFixed(2) + ',' + LOC.lon.toFixed(2) + '|' + radarSite.id + '|';
+    const wanted = frameTimes(HIRES_FRAMES, HIRES_STEP_MIN, 12).map(ts => place + ts);
+    lp.frames = syncFrames(lp.frames, wanted, k => hiresUrl(k.split('|')[2]), lp.status, 'RADAR');
+}
+
+// WATER VAPOR: GOES moisture channel over a wide area (about 1,100 by 800 miles), every 30 minutes
+// for the last 4 hours. Shows the jet stream, storm systems and dry air that the visible and infrared
+// pictures miss, day or night.
+const WV_FRAMES = 9, WV_STEP_MIN = 30;
+function buildWaterVapor() {
+    const lp = buildLoopPage(WV_FRAMES, 'MOISTURE FROM SPACE');
+    Object.assign(lp, { stepMin: WV_STEP_MIN, hold: 3, ms: 700 });
+    lp.credit.textContent = 'IMAGES: NOAA GOES VIA IOWA ENVIRONMENTAL MESONET';
+    lp.text.textContent = 'MOISTURE HIGH IN THE ATMOSPHERE, DAY AND NIGHT.' + NL + NL +
+        'BRIGHT = MOIST AIR AND HIGH CLOUDS' + NL + 'DARK = DRY, SINKING AIR' + NL + NL +
+        'WATCH THE SWIRLS FOR STORM SYSTEMS AND THE JET STREAM.' + NL + 'LAST ' + ((WV_FRAMES - 1) * WV_STEP_MIN / 60) + ' HOURS, LOOPING.';
+    lp.ensure = ensureWaterVapor;
+    LOOPS.watervapor = lp;
+    return lp.g;
+}
+
+function wvUrl(ts) {
+    const box = [LOC.lon - 10, LOC.lat - 6.2, LOC.lon + 10, LOC.lat + 6.2].map(v => v.toFixed(2)).join(',');
+    return 'https://mesonet.agron.iastate.edu/GIS/radmap.php?width=720&height=620&bbox=' + box +
+        '&layers%5B%5D=goes&goes_product=WV&layers%5B%5D=places&ts=' + ts;
+}
+
+function ensureWaterVapor() {
+    const lp = LOOPS.watervapor;
+    lp.marker.textContent = LOC.city.toUpperCase();
+    const place = LOC.lat.toFixed(2) + ',' + LOC.lon.toFixed(2) + '|';
+    const wanted = frameTimes(WV_FRAMES, WV_STEP_MIN, 20).map(ts => place + ts);
+    lp.frames = syncFrames(lp.frames, wanted, k => wvUrl(k.split('|')[1]), lp.status, 'WATER VAPOR');
 }
 
 // ---------- weather-reactive background ----------
@@ -1785,6 +1916,12 @@ function showPage(i) {
     const next = order[(i + 1) % order.length];
     if (key === 'radar' || next === 'radar') ensureRadar();
     if (key === 'satellite' || next === 'satellite') ensureSatellite();
+    for (const k of Object.keys(LOOPS)) {
+        const lp = LOOPS[k];
+        clearInterval(lp.timer);
+        if (key === k || next === k) lp.ensure();
+        if (key === k) { lp.step = 0; lp.show(0); lp.timer = setInterval(() => lp.tick(), lp.ms); }
+    }
     if (key === 'radar') {
         radarStep = 0;
         showRadarFrame(0);
@@ -2930,7 +3067,9 @@ function start() {
     groups.regional = buildRegional();
     groups.hourly = buildHourly();
     groups.radar = buildRadar();
+    groups.hires = buildHires();
     groups.satellite = buildSatellite();
+    groups.watervapor = buildWaterVapor();
     groups.tropical = buildTropical();
     groups.beach = buildBeach();
     groups.tides = buildTides();

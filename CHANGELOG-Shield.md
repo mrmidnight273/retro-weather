@@ -11,7 +11,8 @@ without Android Studio.
 
 | Version | Date | Status on Shield |
 |---|---|---|
-| 1.8.0 | 2026-12-05 | Built, **not yet installed**: set the location by ZIP code (engineer's menu > LOCATION), with the location's time zone, hurricane pages only near the coast, and Regional Observations anywhere. Tested in the browser preview only |
+| 1.9.0 | 2026-12-05 | Built, **not yet installed**: HI-RES RADAR and WATER VAPOR pages; the satellite page names the location. Tested in the browser preview only |
+| 1.8.0 | 2026-12-05 | **Installed and working on the Shield** (set to Missoula, MT): set the location by ZIP code (engineer's menu > LOCATION), with the location's time zone, hurricane pages only near the coast, and Regional Observations anywhere. Tested in the browser preview only |
 | 1.7.0 | 2026-11-24 | **Installed now on both Shields**; verified on Shield 1: hold OK opens Retro Radio, stations play and the ticker names them. Includes the 1.5.x clouds and tropical map fix |
 | 1.5.1 | 2026-11-24 | Built, never installed (both Shields were unreachable; included in 1.7.0): tropical map fix plus the 1.5.0 clouds |
 | 1.5.0 | 2026-11-23 | Built, **not yet installed**: both Shields were off the network. Clouds as a weather effect (and for snow); see CHANGELOG-Launcher.md 2.12.1 |
@@ -27,6 +28,13 @@ without Android Studio.
 | 1.0.0 | 2026-11-06 | Installed; images and music missing, screen zoomed (fixed in 1.0.1) |
 
 ---
+
+## 1.9.0 — 2026-12-05
+**Added: two new pages**, both shown everywhere and hideable in the engineer's menu. Like the other map pages, they sit out during night dimming and come back in storm mode.
+- **HI-RES RADAR:** the nearest NWS radar's own super-resolution reflectivity (N0B), zoomed in to about 80 by 60 miles around the location, with counties, towns and interstates. It shows the last 70 minutes, one frame every 10 minutes. The nearest radar comes from the NWS radar station list (KEVX for Milton, KMSX for Missoula). The page is left out when no radar is within 230 miles. In storm mode it takes one of the radar turns.
+- **WATER VAPOR:** the GOES water vapor channel over about 1,100 by 800 miles, centered on the location. It shows the last 4 hours, one frame every 30 minutes, day and night.
+
+**Fixed:** the satellite page said GULF COAST FROM SPACE wherever the location was. Away from Milton it now says, for example, MISSOULA AREA FROM SPACE.
 
 ## 1.8.0 — 2026-12-05
 **Added: set the location by ZIP code.** Retro Weather no longer has to show Milton, FL.
