@@ -9,6 +9,7 @@ It follows the phone's **current location** instead of the fixed Milton, FL loca
 
 | Version | Date | Status on phone |
 |---|---|---|
+| 1.9.0 | 2026-12-05 | Built, **not yet installed**: HI-RES RADAR and WATER VAPOR pages, same as Shield 1.9.0. Tested in the browser preview only |
 | 1.8.0 | 2026-12-05 | Built, **not yet installed**: set the location by ZIP code (engineer's menu > LOCATION), same as Shield 1.8.0. Tested in the browser preview only |
 | 1.7.0 | 2026-11-24 | **Installed on the phone** (not yet tried on it); the tablet wasn't reachable. Retro Radio with the FM button |
 | 1.6.1 | 2026-11-24 | **Installed on the phone and the tablet**: the tropical outlook map fits inside the panel |
@@ -26,6 +27,9 @@ It follows the phone's **current location** instead of the fixed Milton, FL loca
 | 1.0.0 | 2026-11-09 | Installed; picture pushed to the left on the wide screen (fixed in 1.0.1) |
 
 ---
+
+## 1.9.0 — 2026-12-05
+**Added** (same as Shield 1.9.0): **HI-RES RADAR**, the nearest radar's super-resolution picture zoomed in around you, and **WATER VAPOR**, a wide GOES moisture loop. **Fixed:** the satellite page names your area instead of the Gulf Coast.
 
 ## 1.8.0 — 2026-12-05
 **Added: set the location by ZIP code** (same as Shield 1.8.0). The engineer's menu has a new first row, **LOCATION** (DEVICE, or the ZIP code in use). Hold it to open **SET LOCATION**: tap ▲ / ▼ to change each digit, then **SET**. **USE MY LOCATION** goes back to following the phone; **CANCEL** closes it. While a ZIP code is set, the phone's own location is ignored (the screen saver uses the ZIP code too).
